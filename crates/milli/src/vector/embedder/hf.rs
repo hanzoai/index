@@ -4,7 +4,7 @@ use candle_transformers::models::bert::{BertModel, Config as BertConfig, DTYPE};
 use candle_transformers::models::modernbert::{Config as ModernConfig, ModernBert};
 use candle_transformers::models::xlm_roberta::{Config as XlmRobertaConfig, XLMRobertaModel};
 use hf_hub::api::sync::{Api, ApiRepo};
-use hf_hub::{Cache, CacheRepo, Repo, RepoType};
+use hf_hub::{Cache, Repo, RepoType};
 use safetensors::SafeTensors;
 use tokenizers::{PaddingParams, Tokenizer};
 
@@ -220,16 +220,52 @@ impl From<PoolingConfig> for Pooling {
 /// local cache alone.
 enum ModelFiles {
     Hub(ApiRepo),
-    LocalCache(CacheRepo, String),
+    LocalCache(LocalModel),
+}
+
+/// A model in the local Hugging Face cache (`<cache>/models--org--name/snapshots/<commit>/…`).
+///
+/// The revision resolves through `refs/<revision>` when that file exists, as it does for a
+/// branch or for anything this crate downloaded. A commit sha resolves to itself: the Python
+/// `huggingface_hub` writes no ref for a revision that is already a commit.
+struct LocalModel {
+    repo_dir: std::path::PathBuf,
+    revision: String,
+    model: String,
+}
+
+impl LocalModel {
+    fn new(cache: &Cache, repo: &Repo, model: &str) -> Self {
+        Self {
+            repo_dir: cache.path().join(repo.folder_name()),
+            revision: repo.revision().to_string(),
+            model: model.to_string(),
+        }
+    }
+
+    fn get(&self, filename: &str) -> Option<std::path::PathBuf> {
+        let commit = match std::fs::read_to_string(self.repo_dir.join("refs").join(&self.revision))
+        {
+            Ok(commit) => commit.trim().to_string(),
+            Err(_) if is_commit(&self.revision) => self.revision.clone(),
+            Err(_) => return None,
+        };
+        let path = self.repo_dir.join("snapshots").join(commit).join(filename);
+        path.exists().then_some(path)
+    }
+}
+
+fn is_commit(revision: &str) -> bool {
+    revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl ModelFiles {
     fn get(&self, filename: &str) -> std::result::Result<std::path::PathBuf, NewEmbedderError> {
         match self {
             ModelFiles::Hub(api) => api.get(filename).map_err(NewEmbedderError::api_get),
-            ModelFiles::LocalCache(cache, model) => cache
+            ModelFiles::LocalCache(local) => local
                 .get(filename)
-                .ok_or_else(|| NewEmbedderError::not_in_local_cache(model.clone(), filename)),
+                .ok_or_else(|| NewEmbedderError::not_in_local_cache(local.model.clone(), filename)),
         }
     }
 
@@ -249,11 +285,11 @@ impl ModelFiles {
                 }
                 Err(error) => Err(NewEmbedderError::api_get(error)),
             },
-            ModelFiles::LocalCache(cache, model) => {
-                let path = cache.get(filename);
+            ModelFiles::LocalCache(local) => {
+                let path = local.get(filename);
                 if path.is_none() {
                     tracing::warn!(
-                        model,
+                        model = local.model,
                         filename,
                         "not in the local Hugging Face cache, using the default for it"
                     );
@@ -285,7 +321,7 @@ impl Embedder {
         };
         let (config_filename, tokenizer_filename, weights_filename, weight_source, pooling) = {
             let files = if ip_policy.is_local_only() {
-                ModelFiles::LocalCache(Cache::default().repo(repo), options.model.clone())
+                ModelFiles::LocalCache(LocalModel::new(&Cache::default(), &repo, &options.model))
             } else {
                 let api = Api::new().map_err(NewEmbedderError::new_api_fail)?;
                 ModelFiles::Hub(api.repo(repo))
@@ -574,14 +610,12 @@ impl Embedder {
 mod test {
     use hf_hub::{Cache, Repo};
 
-    use super::ModelFiles;
+    use super::{LocalModel, ModelFiles};
     use crate::vector::error::NewEmbedderErrorKind;
 
     fn local(cache_dir: &std::path::Path, model: &str) -> ModelFiles {
-        ModelFiles::LocalCache(
-            Cache::new(cache_dir.to_path_buf()).repo(Repo::model(model.to_string())),
-            model.to_string(),
-        )
+        let cache = Cache::new(cache_dir.to_path_buf());
+        ModelFiles::LocalCache(LocalModel::new(&cache, &Repo::model(model.to_string()), model))
     }
 
     #[test]
@@ -610,5 +644,24 @@ mod test {
         assert_eq!(files.get("config.json").unwrap(), snapshot.join("config.json"));
         // an optional file that is absent is not an error
         assert_eq!(files.get_optional("1_Pooling/config.json").unwrap(), None);
+    }
+
+    #[test]
+    fn local_cache_resolves_a_commit_revision_without_a_ref() {
+        // the layout `huggingface_hub` leaves for `revision=<commit sha>`: a snapshot, no ref
+        let commit = "617ca489d9e86b49b8167676d8220688b99db36e";
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = dir.path().join("models--BAAI--bge-base-en-v1.5/snapshots").join(commit);
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::write(snapshot.join("config.json"), "{}").unwrap();
+
+        let cache = Cache::new(dir.path().to_path_buf());
+        let repo = Repo::with_revision(
+            "BAAI/bge-base-en-v1.5".to_string(),
+            hf_hub::RepoType::Model,
+            commit.to_string(),
+        );
+        let files = ModelFiles::LocalCache(LocalModel::new(&cache, &repo, "BAAI/bge-base-en-v1.5"));
+        assert_eq!(files.get("config.json").unwrap(), snapshot.join("config.json"));
     }
 }

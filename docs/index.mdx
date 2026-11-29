@@ -472,13 +472,15 @@ and logs stay wherever you send them: verify with a packet capture before you re
 
 `/memory` keeps two kinds of memory in one instance, behind the same keys:
 
-- **private** — visible only to the API key that wrote it;
+- **private** — visible only to the API key that wrote it (and to whoever can act as that key:
+  the master key, and any key holding `keys.get`, which can read other keys' secrets);
 - **org** — the organization's shared facts, readable by every key with `memory.read`,
   writable only with `memory.org.write`.
 
 Each user and each agent gets its own API key. The server records the calling key as the
 owner — it is never a field of the request — and every read is filtered to org memories plus
-the caller's own. Memory requires a master key.
+the caller's own. Deleting a key erases its private memories. Memory requires a master key.
+Memory actions hold whatever a key's `indexes` say.
 
 | Action | Allows |
 |--------|--------|
@@ -510,7 +512,8 @@ curl -X POST 'http://localhost:7700/memory/search' \
   -H 'Authorization: Bearer ALICE_KEY' -H 'Content-Type: application/json' \
   --data-binary '{ "q": "invoice", "scope": "private" }'
 
-# List everything you can see, in the shape it was written (export; POST it back to restore)
+# List everything you can see, in exactly the shape it was written (export: POST the
+# `results` back to /memory/documents to restore them)
 curl 'http://localhost:7700/memory/documents?offset=0&limit=100' -H 'Authorization: Bearer ALICE_KEY'
 
 # Delete by key
@@ -519,12 +522,24 @@ curl -X POST 'http://localhost:7700/memory/documents/delete' \
   --data-binary '{ "scope": "private", "keys": ["notes/standup.md#2"] }'
 ```
 
-Memories live in the `_memory` index. API keys cannot reach it through `/indexes`,
-`/multi-search`, `/swap-indexes`, `/export` or tenant tokens, however broad their index
-patterns; it does not appear in `/indexes`, `/stats`, `/tasks` or `/batches` for them. The
-master key can: that is how the operator adds an embedder for semantic memory search
-(`PATCH /indexes/_memory/settings`) and how dumps and snapshots back memory up. Restore a dump
-with `--import-dump` under the same master key and every key still sees exactly what it saw.
+Memories live in the `.memory` index — a name no index route accepts, so nothing can create,
+rename, swap, read or configure it except `/memory`. It does not appear in `/indexes`, `/stats`,
+`/tasks`, `/batches`, `/export` or webhook payloads for API keys, and chat completions never
+search it. Dumps and snapshots carry it like any other index: restore a dump with
+`--import-dump` under the same master key and every key still sees exactly what it saw.
+
+Semantic search over memory needs an embedder, and an embedder receives the text of every
+memory — so only the master key sets it:
+
+```bash
+curl -X PATCH 'http://localhost:7700/memory/settings' \
+  -H 'Authorization: Bearer YOUR_MASTER_KEY' -H 'Content-Type: application/json' \
+  --data-binary '{ "embedders": { "local": { "source": "huggingFace", "model": "BAAI/bge-small-en-v1.5" } } }'
+
+curl -X POST 'http://localhost:7700/memory/search' -H 'Authorization: Bearer ALICE_KEY' \
+  -H 'Content-Type: application/json' \
+  --data-binary '{ "q": "invoice", "hybrid": { "embedder": "local", "semanticRatio": 0.5 } }'
+```
 
 ## Configuration
 
@@ -678,6 +693,8 @@ A build with `--features swagger` also serves it interactively at `/scalar`.
 | `GET` | `/memory/documents` | List the memories you can see |
 | `POST` | `/memory/documents/delete` | Delete memories by key |
 | `POST` | `/memory/search` | Search the memories you can see |
+| `GET` | `/memory/settings` | Memory embedders (master key) |
+| `PATCH` | `/memory/settings` | Set memory embedders (master key) |
 
 ### System
 

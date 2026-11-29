@@ -225,9 +225,10 @@ impl AuthFilter {
         }
     }
 
-    /// The memory index is reachable through index routes by the master key only: no index
-    /// pattern an API key holds, `*` included, matches it. `/memory` reads and writes it on a
-    /// key's behalf, scoped to that key.
+    /// No index pattern an API key holds, `*` included, matches the memory index, so listings
+    /// (`/indexes`, `/stats`, `/tasks`, `/batches`) and exports leave it out for every key. (No
+    /// route can name it at all: its uid is not a valid `IndexUid`.) `/memory` reads and writes
+    /// it on a key's behalf, scoped to that key.
     fn reaches(&self, index: &str) -> bool {
         index != MEMORY_INDEX_UID || self.principal == Principal::Master
     }

@@ -15,9 +15,13 @@
 //! - every read carries a filter the caller cannot remove: org records, and private records
 //!   owned by the caller.
 //!
+//! Which embedder memory uses is the operator's choice alone (`/memory/settings`, master key):
+//! an embedder receives the text of every memory, so choosing one is choosing where every
+//! private memory is sent.
+//!
 //! Nothing here logs a record's text, its source, or a query.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use actix_web::web::{self, Data};
 use actix_web::{HttpRequest, HttpResponse};
@@ -35,7 +39,7 @@ use search_types::memory::MEMORY_INDEX_UID;
 use search_types::milli::progress::Progress;
 use search_types::milli::update::{IndexDocumentsMethod, MissingDocumentPolicy, Setting};
 use search_types::milli::FilterableAttributesRule;
-use search_types::settings::{Settings, Unchecked};
+use search_types::settings::{SecretPolicy, SettingEmbeddingSettings, Settings, Unchecked};
 use search_types::tasks::KindWithContent;
 use search_types::Document;
 use serde::Serialize;
@@ -50,6 +54,7 @@ use crate::extractors::authentication::policies::ActionPolicy;
 use crate::extractors::authentication::{AuthenticationError, GuardedData};
 use crate::routes::indexes::documents::retrieve_documents;
 use crate::routes::indexes::search::search_kind;
+use crate::routes::indexes::settings::validate_settings;
 use crate::routes::{PaginationView, SummarizedTaskView};
 use crate::search::{
     parse_filter, perform_search, HybridQuery, RetrieveVectors, SearchParams, SearchQuery,
@@ -63,6 +68,7 @@ use crate::search_queue::SearchQueue;
         "/documents" => [post(write_memories), get(list_memories)],
         "/documents/delete" => post(delete_memories),
         "/search" => post(search_memories),
+        "/settings" => [get(get_memory_settings), patch(update_memory_settings)],
     ),
     tag = "Memory",
     tags((
@@ -321,10 +327,20 @@ fn to_document(input: MemoryInput, owner: &str, now: &str) -> Result<Value, Resp
     }))
 }
 
-/// What a reader gets back: the memory without its internal id.
-fn to_view(mut document: Document) -> Document {
+/// A search hit: the memory with its provenance (`owner`, `textHash`, `updatedAt`), without
+/// its internal id.
+fn to_hit(mut document: Document) -> Document {
     document.remove("id");
     document
+}
+
+/// A listed memory, in exactly the shape `POST /memory/documents` takes, so that writing a
+/// listing back restores it.
+fn to_input(document: Document) -> Document {
+    document
+        .into_iter()
+        .filter(|(field, _)| matches!(field.as_str(), "key" | "scope" | "text" | "source" | "meta"))
+        .collect()
 }
 
 /// Creates the memory index on first write, with the attributes the visibility filter needs.
@@ -523,7 +539,7 @@ pub async fn list_memories(
             RetrieveVectors::Hide,
             None,
         )?;
-        let documents = documents.into_iter().map(to_view).collect();
+        let documents = documents.into_iter().map(to_input).collect();
         Ok(PaginationView::new(offset, limit, total as usize, documents))
     })
     .await??;
@@ -613,7 +629,7 @@ pub async fn search_memories(
         .hits
         .into_iter()
         .map(|hit| {
-            let mut document = to_view(hit.document);
+            let mut document = to_hit(hit.document);
             if let Some(score) = hit.ranking_score {
                 document.insert("rankingScore".to_string(), json!(score));
             }
@@ -630,6 +646,115 @@ pub async fn search_memories(
         semantic_hit_count: result.semantic_hit_count,
         processing_time_ms: result.processing_time_ms,
     }))
+}
+
+/// Erases every private memory a key wrote. Called when the key is deleted: its memories have
+/// no reader left, and a key re-created with the same uid must not inherit them.
+pub(crate) fn forget_owner(
+    index_scheduler: &IndexScheduler,
+    uid: Uuid,
+) -> Result<(), ResponseError> {
+    if !index_scheduler.index_exists(MEMORY_INDEX_UID)? {
+        return Ok(());
+    }
+    index_scheduler.register(
+        KindWithContent::DocumentDeletionByFilter {
+            index_uid: MEMORY_INDEX_UID.to_string(),
+            filter_expr: Value::String(visibility_filter(
+                Principal::Key(uid),
+                Some(Scope::Private),
+            )),
+        },
+        None,
+        false,
+    )?;
+    Ok(())
+}
+
+/// Memory settings: which embedders turn memories into vectors.
+#[derive(Debug, Deserr, ToSchema)]
+#[deserr(error = DeserrJsonError, rename_all = camelCase, deny_unknown_fields)]
+#[schema(rename_all = "camelCase")]
+pub struct MemorySettings {
+    #[deserr(default, error = DeserrJsonError<InvalidSettingsEmbedders>)]
+    #[schema(value_type = Option<BTreeMap<String, search_types::milli::vector::settings::EmbeddingSettings>>)]
+    pub embedders: Setting<BTreeMap<String, SettingEmbeddingSettings>>,
+}
+
+fn require_master(principal: Principal) -> Result<(), ResponseError> {
+    if principal == Principal::Master {
+        Ok(())
+    } else {
+        let mut error = ResponseError::from(AuthenticationError::InvalidToken);
+        error.message.push_str(" Memory settings require the master key.");
+        Err(error)
+    }
+}
+
+/// Get memory settings
+///
+/// The embedders configured for memory. Master key only.
+#[routes::path(
+    security(("Bearer" = [])),
+    responses(
+        (status = 200, description = "The memory settings.", body = serde_json::Value, content_type = "application/json"),
+        (status = 401, description = "The authorization header is missing.", body = ResponseError, content_type = "application/json"),
+    )
+)]
+pub async fn get_memory_settings(
+    index_scheduler: GuardedData<ActionPolicy<{ actions::MEMORY_ORG_WRITE }>, Data<IndexScheduler>>,
+    auth: Data<AuthController>,
+) -> Result<HttpResponse, ResponseError> {
+    require_master_key(&auth)?;
+    require_master(index_scheduler.filters().principal())?;
+    if !index_scheduler.index_exists(MEMORY_INDEX_UID)? {
+        return Ok(HttpResponse::Ok().json(json!({ "embedders": {} })));
+    }
+    let index = index_scheduler.index(MEMORY_INDEX_UID)?;
+    let rtxn = index.read_txn()?;
+    let settings = search_types::settings::settings(&index, &rtxn, SecretPolicy::HideSecrets)?;
+    Ok(HttpResponse::Ok().json(json!({ "embedders": settings.embedders })))
+}
+
+/// Update memory settings
+///
+/// Set the embedders memory uses. An embedder receives the text of every memory: in private
+/// mode it can only be a local one. Master key only.
+#[routes::path(
+    security(("Bearer" = [])),
+    request_body = MemorySettings,
+    responses(
+        (status = 202, description = "The settings are being updated.", body = SummarizedTaskView, content_type = "application/json"),
+        (status = 401, description = "The authorization header is missing.", body = ResponseError, content_type = "application/json"),
+    )
+)]
+pub async fn update_memory_settings(
+    index_scheduler: GuardedData<ActionPolicy<{ actions::MEMORY_ORG_WRITE }>, Data<IndexScheduler>>,
+    auth: Data<AuthController>,
+    body: AwebJson<MemorySettings, DeserrJsonError>,
+) -> Result<HttpResponse, ResponseError> {
+    require_master_key(&auth)?;
+    require_master(index_scheduler.filters().principal())?;
+    let MemorySettings { embedders } = body.into_inner();
+    let settings = validate_settings(
+        Settings::<Unchecked> { embedders, ..Default::default() },
+        &index_scheduler,
+    )?;
+    let task = tokio::task::spawn_blocking(move || -> Result<_, ResponseError> {
+        ensure_memory_index(&index_scheduler)?;
+        Ok(index_scheduler.register(
+            KindWithContent::SettingsUpdate {
+                index_uid: MEMORY_INDEX_UID.to_string(),
+                new_settings: Box::new(settings),
+                is_deletion: false,
+                allow_index_creation: true,
+            },
+            None,
+            false,
+        )?)
+    })
+    .await??;
+    Ok(HttpResponse::Accepted().json(SummarizedTaskView::from(task)))
 }
 
 #[cfg(test)]

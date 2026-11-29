@@ -71,7 +71,7 @@ mod export_analytics;
 pub mod features;
 pub mod indexes;
 mod logs;
-mod memory;
+pub(crate) mod memory;
 mod metrics;
 mod multi_search;
 mod multi_search_analytics;

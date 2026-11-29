@@ -584,6 +584,14 @@ impl Action {
     pub const fn repr(&self) -> u8 {
         *self as u8
     }
+
+    /// Memory actions, which no index pattern scopes.
+    pub const fn is_memory(&self) -> bool {
+        matches!(
+            self,
+            Self::MemoryRead | Self::MemoryWrite | Self::MemoryOrgWrite | Self::MemoryAll
+        )
+    }
 }
 
 pub mod actions {

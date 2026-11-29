@@ -47,9 +47,11 @@ policy — a new client that is not is an egress hole.
 
 ## Memory
 `/memory` (`crates/search/src/routes/memory.rs`) stores private and org memory in the
-`_memory` index. It is the only index API keys cannot reach through `/indexes` and friends,
-whatever their patterns; the rule is `search_auth::AuthFilter::reaches`, and only the master
-key passes it. The owner of a memory is the calling key, stamped by the server.
+`.memory` index. The `.` makes it an invalid `IndexUid`, so no index route can name, create,
+rename or swap it; listings hide it from API keys (`search_auth::AuthFilter::reaches`), and
+webhooks and chats skip it. Its embedders are set through `/memory/settings` (master key only).
+The owner of a memory is the calling key, stamped by the server; deleting a key erases its
+private memories.
 
 `mini-dashboard` is NOT a default feature — it vendors a prebuilt UI from an upstream
 release. Without it `/` answers `{"status":"Hanzo Index is running"}` in every

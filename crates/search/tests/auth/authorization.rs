@@ -71,6 +71,10 @@ pub static AUTHORIZATIONS: Lazy<HashMap<(&'static str, &'static str), HashSet<&'
             ("PATCH",   "/experimental-features") =>                           hashset!{"experimental.update", "*"},
             ("GET",   "/network") =>                                           hashset!{"network.get", "*"},
             ("PATCH",   "/network") =>                                         hashset!{"network.update", "*"},
+            ("POST",    "/memory/documents") =>                                hashset!{"memory.write", "memory.*", "*"},
+            ("POST",    "/memory/documents/delete") =>                         hashset!{"memory.write", "memory.*", "*"},
+            ("GET",     "/memory/documents") =>                                hashset!{"memory.read", "memory.*", "*"},
+            ("POST",    "/memory/search") =>                                   hashset!{"memory.read", "memory.*", "*"},
         };
 
         authorizations
@@ -1040,4 +1044,32 @@ async fn error_creating_index_without_index() {
     let index = server.index("products");
     let (response, code) = index.create(None).await;
     assert_eq!(403, code, "{:?}", &response);
+}
+
+/// `/export` runs later, as a task with no caller. Before its patterns were resolved at
+/// request time, a key scoped to one index exported every index `*` matched.
+#[actix_rt::test]
+async fn export_only_sends_indexes_the_key_can_read() {
+    let mut server = Server::new_auth().await;
+    server.use_api_key(MASTER_KEY);
+    for uid in ["movies", "payroll"] {
+        let (task, _) = server.index(uid).add_documents(json!([{ "id": 1 }]), None).await;
+        server.wait_task(task.uid()).await.succeeded();
+    }
+    let (key, code) = server
+        .add_api_key(json!({ "actions": ["export"], "indexes": ["movies"], "expiresAt": null }))
+        .await;
+    assert_eq!(code, 201, "{key}");
+
+    server.use_api_key(key["key"].as_str().unwrap());
+    let (response, code) =
+        server.service.post("/export", json!({ "url": "http://127.0.0.1:1" })).await;
+    assert_eq!(code, 200, "{response}");
+
+    // the destination is unreachable; what the task will send is fixed when it is enqueued
+    server.use_api_key(MASTER_KEY);
+    let (task, code) = server.get_task(response.uid()).await;
+    assert_eq!(code, 200, "{task}");
+    let indexes: Vec<&String> = task["details"]["indexes"].as_object().unwrap().keys().collect();
+    assert_eq!(indexes, ["movies"], "{task}");
 }

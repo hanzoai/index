@@ -9,6 +9,7 @@ use maplit::hashset;
 use search_types::heed::{Env, WithoutTls};
 use search_types::index_uid_pattern::IndexUidPattern;
 use search_types::keys::{Action, CreateApiKey, Key, PatchApiKey};
+use search_types::memory::MEMORY_INDEX_UID;
 use search_types::milli::update::Setting;
 use serde::{Deserialize, Serialize};
 pub use store::open_auth_store_env;
@@ -101,7 +102,12 @@ impl AuthController {
 
         let allow_index_creation = self.is_key_authorized(uid, Action::IndexesAdd, None)?;
 
-        Ok(AuthFilter { search_rules, key_authorized_indexes, allow_index_creation })
+        Ok(AuthFilter {
+            search_rules,
+            key_authorized_indexes,
+            allow_index_creation,
+            principal: Principal::Key(uid),
+        })
     }
 
     pub fn list_keys(&self) -> Result<Vec<Key>> {
@@ -165,11 +171,21 @@ impl AuthController {
     }
 }
 
+/// Who is making a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Principal {
+    /// The master key, or anyone at all when the instance has no master key.
+    Master,
+    /// An API key, or a tenant token signed by one.
+    Key(Uuid),
+}
+
 #[derive(Debug)]
 pub struct AuthFilter {
     search_rules: Option<SearchRules>,
     key_authorized_indexes: SearchRules,
     allow_index_creation: bool,
+    principal: Principal,
 }
 
 impl Default for AuthFilter {
@@ -178,6 +194,7 @@ impl Default for AuthFilter {
             search_rules: None,
             key_authorized_indexes: SearchRules::default(),
             allow_index_creation: true,
+            principal: Principal::Master,
         }
     }
 }
@@ -194,15 +211,36 @@ impl AuthFilter {
         self.search_rules.is_some()
     }
 
+    /// Who is making the request.
+    pub fn principal(&self) -> Principal {
+        self.principal
+    }
+
     pub fn with_allowed_indexes(allowed_indexes: HashSet<IndexUidPattern>) -> Self {
         Self {
             search_rules: None,
             key_authorized_indexes: SearchRules::Set(allowed_indexes),
             allow_index_creation: false,
+            principal: Principal::Key(Uuid::nil()),
         }
     }
 
+    /// No index pattern an API key holds, `*` included, matches the memory index, so listings
+    /// (`/indexes`, `/stats`, `/tasks`, `/batches`) and exports leave it out for every key. (No
+    /// route can name it at all: its uid is not a valid `IndexUid`.) `/memory` reads and writes
+    /// it on a key's behalf, scoped to that key.
+    fn reaches(&self, index: &str) -> bool {
+        index != MEMORY_INDEX_UID || self.principal == Principal::Master
+    }
+
+    /// Whether every index, the memory index included, is authorized.
     pub fn all_indexes_authorized(&self) -> bool {
+        self.principal == Principal::Master && self.api_key_all_indexes_authorized()
+    }
+
+    /// Whether the key's own patterns (and the tenant token's, if any) cover every index.
+    /// Unlike [`Self::all_indexes_authorized`] this says nothing about the memory index.
+    pub fn api_key_all_indexes_authorized(&self) -> bool {
         self.key_authorized_indexes.all_indexes_authorized()
             && self
                 .search_rules
@@ -213,7 +251,8 @@ impl AuthFilter {
 
     /// Check if the index is authorized by the API key and the tenant token.
     pub fn is_index_authorized(&self, index: &str) -> bool {
-        self.key_authorized_indexes.is_index_authorized(index)
+        self.reaches(index)
+            && self.key_authorized_indexes.is_index_authorized(index)
             && self
                 .search_rules
                 .as_ref()
@@ -223,7 +262,7 @@ impl AuthFilter {
 
     /// Only check if the index is authorized by the API key
     pub fn api_key_is_index_authorized(&self, index: &str) -> bool {
-        self.key_authorized_indexes.is_index_authorized(index)
+        self.reaches(index) && self.key_authorized_indexes.is_index_authorized(index)
     }
 
     /// Only check if the index is authorized by the tenant token

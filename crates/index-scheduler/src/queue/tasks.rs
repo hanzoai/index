@@ -523,7 +523,8 @@ impl Queue {
 
         // If the query contains a list of index uid or there is a finite list of authorized indexes,
         // then we must exclude all the kinds that aren't associated to one and only one index.
-        if query.index_uids.is_some() || !filters.all_indexes_authorized() {
+        // (The memory index alone does not make the list finite: it is hidden below.)
+        if query.index_uids.is_some() || !filters.api_key_all_indexes_authorized() {
             for kind in enum_iterator::all::<Kind>().filter(|kind| !kind.related_to_one_index()) {
                 tasks -= self.tasks.get_kind(rtxn, kind)?;
             }

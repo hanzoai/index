@@ -14,6 +14,7 @@ pub mod index_uid;
 pub mod index_uid_pattern;
 pub mod keys;
 pub mod locales;
+pub mod memory;
 pub mod network;
 pub mod settings;
 pub mod star_or;

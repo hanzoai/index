@@ -442,6 +442,105 @@ Reduce vector storage by enabling quantization on embedders:
 }
 ```
 
+## Private Mode
+
+`INDEX_PRIVATE_MODE=true` keeps every outbound request on the machine or on local networks
+you list in `INDEX_EXPERIMENTAL_ALLOWED_IP_NETWORKS`:
+
+- every request to a public address is refused — embedders, chat completions, webhooks,
+  exports, S3 snapshots and personalization alike — whatever the allow-list says;
+- a local address is reachable only when it is listed; `any` is refused at startup;
+- `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` are ignored, so a proxy cannot carry a request
+  past the check;
+- telemetry is off;
+- Hugging Face embedders load their model from the local cache (`HF_HOME`) and never download
+  one: put the model there first;
+- a refused request fails the task or the call. Nothing falls back to a hosted service. A
+  hybrid search whose embedder is unreachable answers with keyword results and
+  `semanticHitCount: 0`.
+
+```bash
+INDEX_PRIVATE_MODE=true \
+INDEX_EXPERIMENTAL_ALLOWED_IP_NETWORKS=127.0.0.1/32 \
+INDEX_MASTER_KEY="…" ./search
+```
+
+Private mode governs what this process sends. It does not stop other software on the machine,
+and logs stay wherever you send them: verify with a packet capture before you rely on it.
+
+## Memory
+
+`/memory` keeps two kinds of memory in one instance, behind the same keys:
+
+- **private** — visible only to the API key that wrote it (and to whoever can act as that key:
+  the master key, and any key holding `keys.get`, which can read other keys' secrets);
+- **org** — the organization's shared facts, readable by every key with `memory.read`,
+  writable only with `memory.org.write`.
+
+Each user and each agent gets its own API key. The server records the calling key as the
+owner — it is never a field of the request — and every read is filtered to org memories plus
+the caller's own. Deleting a key erases its private memories. Memory requires a master key.
+Memory actions hold whatever a key's `indexes` say.
+
+| Action | Allows |
+|--------|--------|
+| `memory.read` | search and list your private memories and the org's |
+| `memory.write` | write and delete your own private memories |
+| `memory.org.write` | write and delete org memories |
+| `memory.*` | all three |
+
+`*.get` keys do not include memory.
+
+```bash
+# Write (or replace: same key, same scope) memories, with where they came from
+curl -X POST 'http://localhost:7700/memory/documents' \
+  -H 'Authorization: Bearer ALICE_KEY' -H 'Content-Type: application/json' \
+  --data-binary '[{
+    "key": "notes/standup.md#2",
+    "scope": "private",
+    "text": "Chase the Carbon invoice on Friday",
+    "source": {
+      "uri": "file:///Users/alice/notes/standup.md",
+      "mediaType": "text/markdown",
+      "modifiedAt": "2026-11-28T09:00:00Z",
+      "offset": 120, "length": 34
+    }
+  }]'
+
+# Search: every hit carries its source, which is its citation
+curl -X POST 'http://localhost:7700/memory/search' \
+  -H 'Authorization: Bearer ALICE_KEY' -H 'Content-Type: application/json' \
+  --data-binary '{ "q": "invoice", "scope": "private" }'
+
+# List everything you can see, in exactly the shape it was written (export: POST the
+# `results` back to /memory/documents to restore them)
+curl 'http://localhost:7700/memory/documents?offset=0&limit=100' -H 'Authorization: Bearer ALICE_KEY'
+
+# Delete by key
+curl -X POST 'http://localhost:7700/memory/documents/delete' \
+  -H 'Authorization: Bearer ALICE_KEY' -H 'Content-Type: application/json' \
+  --data-binary '{ "scope": "private", "keys": ["notes/standup.md#2"] }'
+```
+
+Memories live in the `.memory` index — a name no index route accepts, so nothing can create,
+rename, swap, read or configure it except `/memory`. It does not appear in `/indexes`, `/stats`,
+`/tasks`, `/batches`, `/export` or webhook payloads for API keys, and chat completions never
+search it. Dumps and snapshots carry it like any other index: restore a dump with
+`--import-dump` under the same master key and every key still sees exactly what it saw.
+
+Semantic search over memory needs an embedder, and an embedder receives the text of every
+memory — so only the master key sets it:
+
+```bash
+curl -X PATCH 'http://localhost:7700/memory/settings' \
+  -H 'Authorization: Bearer YOUR_MASTER_KEY' -H 'Content-Type: application/json' \
+  --data-binary '{ "embedders": { "local": { "source": "huggingFace", "model": "BAAI/bge-small-en-v1.5" } } }'
+
+curl -X POST 'http://localhost:7700/memory/search' -H 'Authorization: Bearer ALICE_KEY' \
+  -H 'Content-Type: application/json' \
+  --data-binary '{ "q": "invoice", "hybrid": { "embedder": "local", "semanticRatio": 0.5 } }'
+```
+
 ## Configuration
 
 ### Environment Variables
@@ -455,6 +554,8 @@ Reduce vector storage by enabling quantization on embedders:
 | `INDEX_HTTP_PAYLOAD_SIZE_LIMIT` | `100 MB` | Maximum request payload size |
 | `INDEX_LOG_LEVEL` | `INFO` | Log level: OFF, ERROR, WARN, INFO, DEBUG, TRACE |
 | `INDEX_NO_ANALYTICS` | `false` | Disable telemetry |
+| `INDEX_PRIVATE_MODE` | `false` | Nothing leaves the machine or its allowed local networks — see [Private mode](#private-mode) |
+| `INDEX_EXPERIMENTAL_ALLOWED_IP_NETWORKS` | -- | Local networks outbound requests may reach (e.g. `127.0.0.1/32` for a local Ollama) |
 | `INDEX_SCHEDULE_SNAPSHOT` | `false` | Enable periodic snapshots |
 | `INDEX_SNAPSHOT_DIR` | `snapshots/` | Snapshot storage directory |
 | `INDEX_DUMP_DIR` | `dumps/` | Dump storage directory |
@@ -583,6 +684,17 @@ A build with `--features swagger` also serves it interactively at `/scalar`.
 | `GET` | `/tasks` | List tasks |
 | `GET` | `/tasks/{uid}` | Get task status |
 | `DELETE` | `/tasks` | Cancel/delete tasks |
+
+### Memory
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/memory/documents` | Write or replace memories |
+| `GET` | `/memory/documents` | List the memories you can see |
+| `POST` | `/memory/documents/delete` | Delete memories by key |
+| `POST` | `/memory/search` | Search the memories you can see |
+| `GET` | `/memory/settings` | Memory embedders (master key) |
+| `PATCH` | `/memory/settings` | Set memory embedders (master key) |
 
 ### System
 

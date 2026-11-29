@@ -4,6 +4,7 @@ use actix_web::web::Data;
 use actix_web::{web, HttpRequest, HttpResponse};
 use deserr::actix_web::{AwebJson, AwebQueryParameter};
 use deserr::Deserr;
+use index_scheduler::IndexScheduler;
 use search_auth::error::AuthControllerError;
 use search_auth::AuthController;
 use search_types::deserr::query_params::Param;
@@ -359,13 +360,16 @@ pub async fn patch_api_key(
 )]
 pub async fn delete_api_key(
     auth_controller: GuardedData<ActionPolicy<{ actions::KEYS_DELETE }>, Data<AuthController>>,
+    index_scheduler: Data<IndexScheduler>,
     path: web::Path<AuthParam>,
 ) -> Result<HttpResponse, ResponseError> {
     let key = path.into_inner().key;
-    tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || -> Result<(), ResponseError> {
         let uid =
             Uuid::parse_str(&key).or_else(|_| auth_controller.get_uid_from_encoded_key(&key))?;
-        auth_controller.delete_key(uid)
+        auth_controller.delete_key(uid)?;
+        // The key's private memories go with it.
+        crate::routes::memory::forget_owner(&index_scheduler, uid)
     })
     .await
     .map_err(|e| ResponseError::from_msg(e.to_string(), Code::Internal))??;

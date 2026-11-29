@@ -239,8 +239,9 @@ fn setup_search_tool(
     let mut function_description = prompts.search_description.clone();
     let mut filter_description = prompts.search_filter_param.clone();
     index_scheduler.try_for_each_index::<_, ()>(|name, index| {
-        // Make sure to skip unauthorized indexes
-        if !filters.is_index_authorized(name) {
+        // Make sure to skip unauthorized indexes, and memory, which is read through `/memory`
+        // with its owner filter and never handed to a model wholesale.
+        if !filters.is_index_authorized(name) || name == search_types::memory::MEMORY_INDEX_UID {
             return Ok(());
         }
 

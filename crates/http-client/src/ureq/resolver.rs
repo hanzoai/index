@@ -23,8 +23,8 @@ impl Resolver for ExternalRequestResolver {
     ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
         let resolved = self.inner.resolve(uri, config, timeout)?;
         for socket_addr in &resolved {
-            if self.ip_policy.check_socket_addr(*socket_addr).is_err() {
-                return Err(ureq::Error::BadUri("Rejected URI".into()));
+            if let Err(error) = self.ip_policy.check_socket_addr(*socket_addr) {
+                return Err(ureq::Error::BadUri(error.to_string()));
             }
         }
         Ok(resolved)

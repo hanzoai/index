@@ -1833,7 +1833,7 @@ fn some_documents<'a, 't: 'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn retrieve_documents<S: AsRef<str>>(
+pub(crate) fn retrieve_documents<S: AsRef<str>>(
     index: &Index,
     rtxn: &RoTxn,
     offset: usize,

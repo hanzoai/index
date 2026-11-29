@@ -130,7 +130,7 @@ impl Embedder {
     ) -> std::result::Result<Self, NewEmbedderError> {
         Ok(match options {
             EmbedderOptions::HuggingFace(options) => {
-                Self::HuggingFace(hf::Embedder::new(options, cache_cap)?)
+                Self::HuggingFace(hf::Embedder::new(options, cache_cap, &ip_policy)?)
             }
             EmbedderOptions::OpenAi(options) => {
                 Self::OpenAi(openai::Embedder::new(options, cache_cap, ip_policy)?)

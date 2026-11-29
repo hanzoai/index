@@ -480,7 +480,12 @@ InvalidDynamicSearchRuleConditions             , InvalidRequest       , BAD_REQU
 InvalidDynamicSearchRuleActions                , InvalidRequest       , BAD_REQUEST ;
 InvalidDynamicSearchRuleFilterAttributePatterns, InvalidRequest       , BAD_REQUEST ;
 InvalidDynamicSearchRuleFilterActive           , InvalidRequest       , BAD_REQUEST ;
-DynamicSearchRuleNotFound                      , InvalidRequest       , NOT_FOUND
+DynamicSearchRuleNotFound                      , InvalidRequest       , NOT_FOUND ;
+InvalidMemoryKey                               , InvalidRequest       , BAD_REQUEST ;
+InvalidMemoryScope                             , InvalidRequest       , BAD_REQUEST ;
+InvalidMemoryText                              , InvalidRequest       , BAD_REQUEST ;
+InvalidMemorySource                            , InvalidRequest       , BAD_REQUEST ;
+InvalidMemoryMeta                              , InvalidRequest       , BAD_REQUEST
 }
 
 impl ErrorCode for JoinError {

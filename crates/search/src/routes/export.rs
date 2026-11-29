@@ -85,6 +85,15 @@ async fn export(
         )]),
     };
 
+    // The patterns are resolved here, against the indexes this caller may read, because the
+    // task runs later with no caller at all: unresolved, a key scoped to `movies` (or any API
+    // key, for the memory index) would export every index that `*` matches.
+    let indexes = if index_scheduler.filters().all_indexes_authorized() {
+        indexes
+    } else {
+        authorized_indexes(&index_scheduler, indexes)?
+    };
+
     let task = KindWithContent::Export {
         url,
         api_key,
@@ -102,6 +111,26 @@ async fn export(
 
     // FIXME: This should be 202 Accepted, but changing would be breaking so we need to wait 2.0
     Ok(HttpResponse::Ok().json(task))
+}
+
+/// The existing indexes the caller may read, each mapped to the settings of the first pattern
+/// it matches — the same first-match rule the export task applies.
+fn authorized_indexes(
+    index_scheduler: &GuardedData<ActionPolicy<{ actions::EXPORT }>, Data<IndexScheduler>>,
+    patterns: BTreeMap<IndexUidPattern, DbExportIndexSettings>,
+) -> Result<BTreeMap<IndexUidPattern, DbExportIndexSettings>, ResponseError> {
+    let filters = index_scheduler.filters();
+    let mut resolved = BTreeMap::new();
+    for uid in index_scheduler.index_names()? {
+        if !filters.is_index_authorized(&uid) {
+            continue;
+        }
+        if let Some((_, settings)) = patterns.iter().find(|(pattern, _)| pattern.matches_str(&uid))
+        {
+            resolved.insert(IndexUidPattern::new_unchecked(uid), settings.clone());
+        }
+    }
+    Ok(resolved)
 }
 
 /// Request body for exporting data to a remote index instance

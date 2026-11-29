@@ -3,10 +3,25 @@ use std::net::{IpAddr, SocketAddr};
 
 use reqwest::Url;
 
+/// Which destinations an outbound request may reach.
+///
+/// Every outbound HTTP client in the server is built from one of these
+/// (`crate::reqwest::ClientBuilder::build_with_policies`, `crate::ureq::Agent::new`),
+/// and the policy is checked on the resolved address of every connection and redirect.
 #[derive(Debug, Clone)]
 pub struct IpPolicy {
-    deny_local_ips: bool,
+    mode: Mode,
     allow_list: Vec<cidr::IpCidr>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Every address is reachable.
+    AllowAll,
+    /// Public addresses are reachable; local ones only when allow-listed (SSRF guard).
+    DenyLocal,
+    /// Public addresses are never reachable; local ones only when allow-listed (private mode).
+    LocalOnly,
 }
 
 impl IpPolicy {
@@ -16,12 +31,26 @@ impl IpPolicy {
 
     /// Deny local IPs, **except IPs in the `exceptions` list**
     pub fn deny_local_ips(exceptions: Vec<cidr::IpCidr>) -> Self {
-        Self { deny_local_ips: true, allow_list: exceptions }
+        Self { mode: Mode::DenyLocal, allow_list: exceptions }
+    }
+
+    /// Private mode: deny every public IP, and every local IP **except those in `allowed`**.
+    ///
+    /// No allow-list entry can open a public address: an entry that covers one is ignored
+    /// for it. Clients built with this policy also ignore `HTTP_PROXY`/`HTTPS_PROXY`/
+    /// `ALL_PROXY`, because through a proxy the policy would only see the proxy's address.
+    pub fn local_only(allowed: Vec<cidr::IpCidr>) -> Self {
+        Self { mode: Mode::LocalOnly, allow_list: allowed }
     }
 
     /// Allow all IPs
     pub fn danger_always_allow() -> Self {
-        Self { deny_local_ips: false, allow_list: Default::default() }
+        Self { mode: Mode::AllowAll, allow_list: Default::default() }
+    }
+
+    /// Whether this policy forbids every public destination.
+    pub fn is_local_only(&self) -> bool {
+        self.mode == Mode::LocalOnly
     }
 
     /// Checks if the hostname is a direct URL, and if so performs [`Self::check_ip`] on it.
@@ -43,40 +72,44 @@ impl IpPolicy {
     }
 
     pub fn check_ip(&self, addr: IpAddr) -> Result<(), Error> {
-        // 1. do we deny global IPs?
-        if !self.deny_local_ips {
-            return Ok(());
-        }
-
-        // 2. Is the IP global?
         let is_global = match addr {
             IpAddr::V4(ipv4_addr) => is_global_4(ipv4_addr),
-            IpAddr::V6(ipv6_addr) => is_global_6(ipv6_addr),
+            IpAddr::V6(ipv6_addr) => match ipv6_addr.to_ipv4_mapped() {
+                Some(ipv4_addr) => is_global_4(ipv4_addr),
+                None => is_global_6(ipv6_addr),
+            },
         };
 
-        // 3. Early return for global IPs
-        if is_global {
-            return Ok(());
-        }
-
-        // 4. check if the IP is allow-listed
-        for cidr in &self.allow_list {
-            if cidr.contains(&addr) {
-                return Ok(());
+        match self.mode {
+            Mode::AllowAll => Ok(()),
+            Mode::DenyLocal if is_global => Ok(()),
+            Mode::LocalOnly if is_global => Err(Error::DeniedGlobalIp),
+            Mode::DenyLocal | Mode::LocalOnly => {
+                if self.allow_list.iter().any(|cidr| cidr.contains(&addr)) {
+                    Ok(())
+                } else {
+                    Err(Error::DeniedLocalIp)
+                }
             }
         }
-        Err(Error::DeniedLocalIp)
     }
 }
 
 #[derive(Debug)]
 pub enum Error {
     DeniedLocalIp,
+    /// Private mode refused a public destination.
+    DeniedGlobalIp,
 }
 
 impl Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Rejected IP")
+        match self {
+            Error::DeniedLocalIp => f.write_str("Rejected IP"),
+            Error::DeniedGlobalIp => {
+                f.write_str("Rejected IP: private mode forbids requests to public addresses")
+            }
+        }
     }
 }
 

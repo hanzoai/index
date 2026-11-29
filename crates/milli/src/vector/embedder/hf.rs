@@ -3,9 +3,8 @@ use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config as BertConfig, DTYPE};
 use candle_transformers::models::modernbert::{Config as ModernConfig, ModernBert};
 use candle_transformers::models::xlm_roberta::{Config as XlmRobertaConfig, XLMRobertaModel};
-// FIXME: currently we'll be using the hub to retrieve model, in the future we might want to embed it into Hanzo Index itself
-use hf_hub::api::sync::Api;
-use hf_hub::{Repo, RepoType};
+use hf_hub::api::sync::{Api, ApiRepo};
+use hf_hub::{Cache, Repo, RepoType};
 use safetensors::SafeTensors;
 use tokenizers::{PaddingParams, Tokenizer};
 
@@ -217,10 +216,97 @@ impl From<PoolingConfig> for Pooling {
     }
 }
 
+/// Where a model's files come from: the Hub (downloading into the cache on a miss), or the
+/// local cache alone.
+enum ModelFiles {
+    Hub(ApiRepo),
+    LocalCache(LocalModel),
+}
+
+/// A model in the local Hugging Face cache (`<cache>/models--org--name/snapshots/<commit>/…`).
+///
+/// The revision resolves through `refs/<revision>` when that file exists, as it does for a
+/// branch or for anything this crate downloaded. A commit sha resolves to itself: the Python
+/// `huggingface_hub` writes no ref for a revision that is already a commit.
+struct LocalModel {
+    repo_dir: std::path::PathBuf,
+    revision: String,
+    model: String,
+}
+
+impl LocalModel {
+    fn new(cache: &Cache, repo: &Repo, model: &str) -> Self {
+        Self {
+            repo_dir: cache.path().join(repo.folder_name()),
+            revision: repo.revision().to_string(),
+            model: model.to_string(),
+        }
+    }
+
+    fn get(&self, filename: &str) -> Option<std::path::PathBuf> {
+        let commit = match std::fs::read_to_string(self.repo_dir.join("refs").join(&self.revision))
+        {
+            Ok(commit) => commit.trim().to_string(),
+            Err(_) if is_commit(&self.revision) => self.revision.clone(),
+            Err(_) => return None,
+        };
+        let path = self.repo_dir.join("snapshots").join(commit).join(filename);
+        path.exists().then_some(path)
+    }
+}
+
+fn is_commit(revision: &str) -> bool {
+    revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl ModelFiles {
+    fn get(&self, filename: &str) -> std::result::Result<std::path::PathBuf, NewEmbedderError> {
+        match self {
+            ModelFiles::Hub(api) => api.get(filename).map_err(NewEmbedderError::api_get),
+            ModelFiles::LocalCache(local) => local
+                .get(filename)
+                .ok_or_else(|| NewEmbedderError::not_in_local_cache(local.model.clone(), filename)),
+        }
+    }
+
+    /// A file a model may legitimately not have.
+    fn get_optional(
+        &self,
+        filename: &str,
+    ) -> std::result::Result<Option<std::path::PathBuf>, NewEmbedderError> {
+        match self {
+            ModelFiles::Hub(api) => match api.get(filename) {
+                Ok(path) => Ok(Some(path)),
+                Err(hf_hub::api::sync::ApiError::RequestError(error))
+                    if matches!(*error, danger_ureq::Error::Status(404, _)) =>
+                {
+                    // the file simply doesn't exist
+                    Ok(None)
+                }
+                Err(error) => Err(NewEmbedderError::api_get(error)),
+            },
+            ModelFiles::LocalCache(local) => {
+                let path = local.get(filename);
+                if path.is_none() {
+                    tracing::warn!(
+                        model = local.model,
+                        filename,
+                        "not in the local Hugging Face cache, using the default for it"
+                    );
+                }
+                Ok(path)
+            }
+        }
+    }
+}
+
 impl Embedder {
+    /// Under a local-only [`IpPolicy`](http_client::policy::IpPolicy) (private mode) the model
+    /// is read from the local Hugging Face cache (`HF_HOME`) and nothing is downloaded.
     pub fn new(
         options: EmbedderOptions,
         cache_cap: usize,
+        ip_policy: &http_client::policy::IpPolicy,
     ) -> std::result::Result<Self, NewEmbedderError> {
         let device = match candle_core::Device::cuda_if_available(0) {
             Ok(device) => device,
@@ -234,30 +320,20 @@ impl Embedder {
             None => Repo::model(options.model.clone()),
         };
         let (config_filename, tokenizer_filename, weights_filename, weight_source, pooling) = {
-            let api = Api::new().map_err(NewEmbedderError::new_api_fail)?;
-            let api = api.repo(repo);
-            let config = api.get("config.json").map_err(NewEmbedderError::api_get)?;
-            let tokenizer = api.get("tokenizer.json").map_err(NewEmbedderError::api_get)?;
-            let (weights, source) = {
-                api.get("model.safetensors")
-                    .map(|filename| (filename, WeightSource::Safetensors))
-                    .or_else(|_| {
-                        api.get("pytorch_model.bin")
-                            .map(|filename| (filename, WeightSource::Pytorch))
-                    })
-                    .map_err(NewEmbedderError::api_get)?
+            let files = if ip_policy.is_local_only() {
+                ModelFiles::LocalCache(LocalModel::new(&Cache::default(), &repo, &options.model))
+            } else {
+                let api = Api::new().map_err(NewEmbedderError::new_api_fail)?;
+                ModelFiles::Hub(api.repo(repo))
+            };
+            let config = files.get("config.json")?;
+            let tokenizer = files.get("tokenizer.json")?;
+            let (weights, source) = match files.get("model.safetensors") {
+                Ok(filename) => (filename, WeightSource::Safetensors),
+                Err(_) => (files.get("pytorch_model.bin")?, WeightSource::Pytorch),
             };
 
-            let pooling = match api.get("1_Pooling/config.json") {
-                Ok(pooling) => Some(pooling),
-                Err(hf_hub::api::sync::ApiError::RequestError(error))
-                    if matches!(*error, danger_ureq::Error::Status(404, _)) =>
-                {
-                    // ignore the error if the file simply doesn't exist
-                    None
-                }
-                Err(error) => return Err(NewEmbedderError::api_get(error)),
-            };
+            let pooling = files.get_optional("1_Pooling/config.json")?;
             let mut pooling: Pooling = match pooling {
                 Some(pooling_filename) => {
                     let pooling = std::fs::read_to_string(&pooling_filename).map_err(|inner| {
@@ -527,5 +603,65 @@ impl Embedder {
 
     pub(super) fn cache(&self) -> &EmbeddingCache {
         &self.cache
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use hf_hub::{Cache, Repo};
+
+    use super::{LocalModel, ModelFiles};
+    use crate::vector::error::NewEmbedderErrorKind;
+
+    fn local(cache_dir: &std::path::Path, model: &str) -> ModelFiles {
+        let cache = Cache::new(cache_dir.to_path_buf());
+        ModelFiles::LocalCache(LocalModel::new(&cache, &Repo::model(model.to_string()), model))
+    }
+
+    #[test]
+    fn local_cache_miss_is_an_error_naming_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = local(dir.path(), "BAAI/bge-small-en-v1.5").get("config.json").unwrap_err();
+        assert!(matches!(
+            &err.kind,
+            NewEmbedderErrorKind::NotInLocalCache { model, filename }
+                if model == "BAAI/bge-small-en-v1.5" && filename == "config.json"
+        ));
+        assert!(err.to_string().contains("never downloads"), "{err}");
+    }
+
+    #[test]
+    fn local_cache_hit_returns_the_cached_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("models--BAAI--bge-small-en-v1.5");
+        std::fs::create_dir_all(repo.join("refs")).unwrap();
+        std::fs::write(repo.join("refs/main"), "abc123").unwrap();
+        let snapshot = repo.join("snapshots/abc123");
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::write(snapshot.join("config.json"), "{}").unwrap();
+
+        let files = local(dir.path(), "BAAI/bge-small-en-v1.5");
+        assert_eq!(files.get("config.json").unwrap(), snapshot.join("config.json"));
+        // an optional file that is absent is not an error
+        assert_eq!(files.get_optional("1_Pooling/config.json").unwrap(), None);
+    }
+
+    #[test]
+    fn local_cache_resolves_a_commit_revision_without_a_ref() {
+        // the layout `huggingface_hub` leaves for `revision=<commit sha>`: a snapshot, no ref
+        let commit = "617ca489d9e86b49b8167676d8220688b99db36e";
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = dir.path().join("models--BAAI--bge-base-en-v1.5/snapshots").join(commit);
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::write(snapshot.join("config.json"), "{}").unwrap();
+
+        let cache = Cache::new(dir.path().to_path_buf());
+        let repo = Repo::with_revision(
+            "BAAI/bge-base-en-v1.5".to_string(),
+            hf_hub::RepoType::Model,
+            commit.to_string(),
+        );
+        let files = ModelFiles::LocalCache(LocalModel::new(&cache, &repo, "BAAI/bge-base-en-v1.5"));
+        assert_eq!(files.get("config.json").unwrap(), snapshot.join("config.json"));
     }
 }

@@ -59,14 +59,11 @@ impl IndexScheduler {
 
         let mut output = BTreeMap::new();
 
-        let config = http_client::ureq::config::Config::builder()
-            .prepare(|config| {
-                config.timeout_global(Some(Duration::from_secs(5))).http_status_as_error(false)
-            })
-            .build();
+        let config = http_client::ureq::config::Config::builder().prepare(|config| {
+            config.timeout_global(Some(Duration::from_secs(5))).http_status_as_error(false)
+        });
 
-        let agent =
-            http_client::ureq::Agent::new_with_config(config, self.scheduler.ip_policy.clone());
+        let agent = http_client::ureq::Agent::new(config, self.scheduler.ip_policy.clone());
 
         let must_stop_processing = self.scheduler.must_stop_processing.clone();
         for (i, (_pattern, uid, export_settings)) in indexes.iter().enumerate() {
@@ -533,6 +530,9 @@ where
                     } else {
                         Err(into_backoff_error(response))
                     }
+                }
+                Err(err) if http_client::ureq::is_permanent(&err) => {
+                    Err(backoff::Error::Permanent(ResponseError::Transport(err)))
                 }
                 Err(err) => Err(backoff::Error::Transient {
                     err: ResponseError::Transport(err),

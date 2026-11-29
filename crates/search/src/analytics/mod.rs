@@ -136,7 +136,7 @@ impl Analytics {
         index_scheduler: Arc<IndexScheduler>,
         auth_controller: Arc<AuthController>,
     ) -> Self {
-        if opt.no_analytics {
+        if !opt.analytics() {
             Self { segment: None }
         } else {
             Self { segment: SegmentAnalytics::new(opt, index_scheduler, auth_controller).await }

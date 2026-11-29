@@ -151,6 +151,13 @@ impl HeedAuthStore {
                         Action::WebhooksCreate,
                     ]);
                 }
+                Action::MemoryAll => {
+                    actions.extend([
+                        Action::MemoryRead,
+                        Action::MemoryWrite,
+                        Action::MemoryOrgWrite,
+                    ]);
+                }
                 Action::DynamicSearchRulesAll => {
                     actions.extend([
                         Action::DynamicSearchRulesGet,
@@ -167,7 +174,8 @@ impl HeedAuthStore {
 
         let no_index_restriction = key.indexes.iter().any(|p| p.matches_all());
         for action in actions {
-            if no_index_restriction {
+            // Memory is not scoped by index: a key's memory actions hold whatever its `indexes`.
+            if no_index_restriction || action.is_memory() {
                 // If there is no index restriction we put None.
                 db.put(&mut wtxn, &(&uid, &action, None), &key.expires_at)?;
             } else {

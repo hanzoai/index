@@ -64,6 +64,7 @@ use search_types::features::{
 use search_types::heed::byteorder::BE;
 use search_types::heed::types::{DecodeIgnore, SerdeJson, Str, I128};
 use search_types::heed::{self, Database, Env, RoTxn, RwTxn, WithoutTls};
+use search_types::memory::MEMORY_INDEX_UID;
 use search_types::milli::sharding::Shards;
 use search_types::milli::update::IndexerConfig;
 use search_types::milli::vector::json_template::JsonTemplate;
@@ -1090,11 +1091,21 @@ impl IndexScheduler {
                 return;
             }
         };
+        // Webhooks are configured by API keys, and no API key may see the memory index, not
+        // even its task metadata.
+        let updated = match self.queue.tasks.index_tasks(&rtxn, MEMORY_INDEX_UID) {
+            Ok(memory_tasks) => updated - memory_tasks,
+            Err(e) => {
+                tracing::error!("Couldn't read the memory tasks to notify the webhook: {e}");
+                return;
+            }
+        };
+        if updated.is_empty() {
+            return;
+        }
         let config = http_client::ureq::config::Config::builder()
-            .prepare(|config| config.timeout_global(Some(Duration::from_secs(30))))
-            .build();
-        let client =
-            http_client::ureq::Agent::new_with_config(config, self.scheduler.ip_policy.clone());
+            .prepare(|config| config.timeout_global(Some(Duration::from_secs(30))));
+        let client = http_client::ureq::Agent::new(config, self.scheduler.ip_policy.clone());
 
         std::thread::spawn(move || {
             for (uuid, Webhook { url, headers }) in webhooks.iter() {

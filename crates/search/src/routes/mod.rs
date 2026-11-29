@@ -71,6 +71,7 @@ mod export_analytics;
 pub mod features;
 pub mod indexes;
 mod logs;
+pub(crate) mod memory;
 mod metrics;
 mod multi_search;
 mod multi_search_analytics;
@@ -105,6 +106,7 @@ mod webhooks;
         "/network"=> sub(network::NetworkApi),
         "/webhooks"=> sub(webhooks::WebhooksApi),
         "/dynamic-search-rules"=> sub(dynamic_search_rules::DynamicSearchRulesApi),
+        "/memory"=> sub(memory::MemoryApi),
     ),
     tag = "Root",
     tags(

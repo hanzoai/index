@@ -1091,10 +1091,8 @@ impl IndexScheduler {
             }
         };
         let config = http_client::ureq::config::Config::builder()
-            .prepare(|config| config.timeout_global(Some(Duration::from_secs(30))))
-            .build();
-        let client =
-            http_client::ureq::Agent::new_with_config(config, self.scheduler.ip_policy.clone());
+            .prepare(|config| config.timeout_global(Some(Duration::from_secs(30))));
+        let client = http_client::ureq::Agent::new(config, self.scheduler.ip_policy.clone());
 
         std::thread::spawn(move || {
             for (uuid, Webhook { url, headers }) in webhooks.iter() {

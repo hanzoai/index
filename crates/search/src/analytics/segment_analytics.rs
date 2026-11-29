@@ -266,6 +266,8 @@ impl Infos {
             experimental_embedding_cache_entries,
             experimental_no_snapshot_compaction,
             experimental_allowed_ip_networks,
+            // analytics never run in private mode, so it is never reported
+            private_mode: _,
             http_addr,
             master_key: _,
             env,

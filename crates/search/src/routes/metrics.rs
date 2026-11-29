@@ -125,7 +125,7 @@ pub async fn get_metrics(
 ) -> Result<HttpResponse, ResponseError> {
     index_scheduler.features().check_metrics()?;
     let auth_filters = index_scheduler.filters();
-    if !auth_filters.all_indexes_authorized() {
+    if !auth_filters.api_key_all_indexes_authorized() {
         let mut error = ResponseError::from(AuthenticationError::InvalidToken);
         error
             .message

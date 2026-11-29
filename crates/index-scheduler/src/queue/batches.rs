@@ -547,7 +547,8 @@ impl Queue {
         // then we must exclude all the batches that only contains tasks associated to multiple indexes.
         // This works because we don't autobatch tasks associated to multiple indexes with tasks associated
         // to a single index. e.g: IndexSwap cannot be batched with IndexCreation.
-        if query.index_uids.is_some() || !filters.all_indexes_authorized() {
+        // (The memory index alone does not make the list finite: it is hidden below.)
+        if query.index_uids.is_some() || !filters.api_key_all_indexes_authorized() {
             for kind in enum_iterator::all::<Kind>().filter(|kind| !kind.related_to_one_index()) {
                 batches -= self.tasks.get_kind(rtxn, kind)?;
                 if let Some(batch) = processing.batch.as_ref() {

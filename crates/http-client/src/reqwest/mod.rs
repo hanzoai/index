@@ -153,8 +153,14 @@ impl ClientBuilder {
                 redirect_policy.redirect(attempt)
             })
         };
-        let builder = self
-            .0
+        let builder = if ip_policy.is_local_only() {
+            // Through a proxy the resolver only sees the proxy's address, so the policy could
+            // not see the destination. Private mode connects directly or not at all.
+            self.0.no_proxy()
+        } else {
+            self.0
+        };
+        let builder = builder
             .dns_resolver2(resolver::ExternalRequestResolver::new(ip_policy.clone()))
             .redirect(redirect_policy);
         Ok(Client { inner: builder.build()?, ip_policy })

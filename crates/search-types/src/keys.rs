@@ -419,6 +419,21 @@ pub enum Action {
     #[serde(rename = "dynamicSearchRules.*")]
     #[deserr(rename = "dynamicSearchRules.*")]
     DynamicSearchRulesAll,
+    /// Search and list the caller's own private memory and the organization's shared memory.
+    #[serde(rename = "memory.read")]
+    #[deserr(rename = "memory.read")]
+    MemoryRead,
+    /// Write and delete the caller's own private memory.
+    #[serde(rename = "memory.write")]
+    #[deserr(rename = "memory.write")]
+    MemoryWrite,
+    /// Write and delete the organization's shared memory.
+    #[serde(rename = "memory.org.write")]
+    #[deserr(rename = "memory.org.write")]
+    MemoryOrgWrite,
+    #[serde(rename = "memory.*")]
+    #[deserr(rename = "memory.*")]
+    MemoryAll,
 }
 
 impl Action {
@@ -483,6 +498,10 @@ impl Action {
             DYNAMIC_SEARCH_RULES_UPDATE => Some(Self::DynamicSearchRulesUpdate),
             DYNAMIC_SEARCH_RULES_DELETE => Some(Self::DynamicSearchRulesDelete),
             DYNAMIC_SEARCH_RULES_ALL => Some(Self::DynamicSearchRulesAll),
+            MEMORY_READ => Some(Self::MemoryRead),
+            MEMORY_WRITE => Some(Self::MemoryWrite),
+            MEMORY_ORG_WRITE => Some(Self::MemoryOrgWrite),
+            MEMORY_ALL => Some(Self::MemoryAll),
             _otherwise => None,
         }
     }
@@ -507,7 +526,8 @@ impl Action {
             | SnapshotsAll
             | ChatsSettingsAll
             | WebhooksAll
-            | DynamicSearchRulesAll => false,
+            | DynamicSearchRulesAll
+            | MemoryAll => false,
 
             Search => true,
             DocumentsAdd => false,
@@ -553,6 +573,11 @@ impl Action {
             DynamicSearchRulesCreate => false,
             DynamicSearchRulesUpdate => false,
             DynamicSearchRulesDelete => false,
+            // Memory holds what people wrote down and what the organization knows; a read-only
+            // `*.get` key for a dashboard must not carry it.
+            MemoryRead => false,
+            MemoryWrite => false,
+            MemoryOrgWrite => false,
         }
     }
 
@@ -627,6 +652,11 @@ pub mod actions {
     pub const DYNAMIC_SEARCH_RULES_UPDATE: u8 = DynamicSearchRulesUpdate.repr();
     pub const DYNAMIC_SEARCH_RULES_DELETE: u8 = DynamicSearchRulesDelete.repr();
     pub const DYNAMIC_SEARCH_RULES_ALL: u8 = DynamicSearchRulesAll.repr();
+
+    pub const MEMORY_READ: u8 = MemoryRead.repr();
+    pub const MEMORY_WRITE: u8 = MemoryWrite.repr();
+    pub const MEMORY_ORG_WRITE: u8 = MemoryOrgWrite.repr();
+    pub const MEMORY_ALL: u8 = MemoryAll.repr();
 }
 
 #[cfg(test)]
@@ -695,6 +725,10 @@ pub(crate) mod test {
         assert!(DynamicSearchRulesUpdate.repr() == 55 && DYNAMIC_SEARCH_RULES_UPDATE == 55);
         assert!(DynamicSearchRulesDelete.repr() == 56 && DYNAMIC_SEARCH_RULES_DELETE == 56);
         assert!(DynamicSearchRulesAll.repr() == 57 && DYNAMIC_SEARCH_RULES_ALL == 57);
+        assert!(MemoryRead.repr() == 58 && MEMORY_READ == 58);
+        assert!(MemoryWrite.repr() == 59 && MEMORY_WRITE == 59);
+        assert!(MemoryOrgWrite.repr() == 60 && MEMORY_ORG_WRITE == 60);
+        assert!(MemoryAll.repr() == 61 && MEMORY_ALL == 61);
     }
 
     #[test]

@@ -191,18 +191,16 @@ impl Embedder {
             .map(|p| p.parse().unwrap())
             .unwrap_or(30);
 
-        let config = http_client::ureq::config::Config::builder()
-            .prepare(|config| {
-                config
-                    .max_idle_connections(0)
-                    .max_idle_connections_per_host(0)
-                    .timeout_global(Some(std::time::Duration::from_secs(timeout)))
-                    // important in ureq 3: to be able to retrieve the response for HTTP 400
-                    .http_status_as_error(false)
-            })
-            .build();
+        let config = http_client::ureq::config::Config::builder().prepare(|config| {
+            config
+                .max_idle_connections(0)
+                .max_idle_connections_per_host(0)
+                .timeout_global(Some(std::time::Duration::from_secs(timeout)))
+                // important in ureq 3: to be able to retrieve the response for HTTP 400
+                .http_status_as_error(false)
+        });
 
-        let client = http_client::ureq::Agent::new_with_config(config, ip_policy);
+        let client = http_client::ureq::Agent::new(config, ip_policy);
 
         let request = RequestData::new(
             options.request,
@@ -553,6 +551,9 @@ fn check_response(
                 });
             }
             Ok(response)
+        }
+        Err(err) if http_client::ureq::is_permanent(&err) => {
+            Err(Retry::give_up(EmbedError::rest_network(err)))
         }
         Err(err) => Err(Retry::retry_later(EmbedError::rest_network(err))),
     }

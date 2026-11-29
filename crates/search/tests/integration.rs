@@ -8,6 +8,7 @@ mod dynamic_search_rules;
 mod features;
 mod index;
 mod logs;
+mod memory;
 mod network;
 mod search;
 mod settings;

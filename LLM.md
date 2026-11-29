@@ -39,6 +39,18 @@ Every option is a `const` in `crates/search/src/option.rs`, all prefixed `INDEX_
 no master key the process refuses to start, so a misconfigured name is a crash-loop and
 never an unauthenticated index.
 
+`INDEX_PRIVATE_MODE=true` makes the one outbound `IpPolicy` (`http-client`) local-only:
+public addresses are always refused, local ones only if listed in
+`INDEX_EXPERIMENTAL_ALLOWED_IP_NETWORKS`, env proxies are ignored, telemetry is off and
+Hugging Face models load from the local cache only. Every outbound client is built from that
+policy — a new client that is not is an egress hole.
+
+## Memory
+`/memory` (`crates/search/src/routes/memory.rs`) stores private and org memory in the
+`_memory` index. It is the only index API keys cannot reach through `/indexes` and friends,
+whatever their patterns; the rule is `search_auth::AuthFilter::reaches`, and only the master
+key passes it. The owner of a memory is the calling key, stamped by the server.
+
 `mini-dashboard` is NOT a default feature — it vendors a prebuilt UI from an upstream
 release. Without it `/` answers `{"status":"Hanzo Index is running"}` in every
 environment.

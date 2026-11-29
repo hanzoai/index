@@ -76,6 +76,7 @@ const INDEX_EXPERIMENTAL_PERSONALIZATION_API_KEY: &str =
     "INDEX_EXPERIMENTAL_PERSONALIZATION_API_KEY";
 
 const INDEX_EXPERIMENTAL_ALLOWED_IP_NETWORKS: &str = "INDEX_EXPERIMENTAL_ALLOWED_IP_NETWORKS";
+const INDEX_PRIVATE_MODE: &str = "INDEX_PRIVATE_MODE";
 
 // Related to S3 snapshots
 const INDEX_S3_BUCKET_URL: &str = "INDEX_S3_BUCKET_URL";
@@ -514,6 +515,18 @@ pub struct Opt {
     #[serde(default)]
     pub experimental_allowed_ip_networks: Vec<cidr::AnyIpCidr>,
 
+    /// Private mode: nothing this process sends leaves the machine or its local network.
+    ///
+    /// Every outbound request (embedders, chat completions, webhooks, exports, snapshots to
+    /// S3, personalization) is refused for any public address, and for any local address not
+    /// listed in `INDEX_EXPERIMENTAL_ALLOWED_IP_NETWORKS`; `HTTP(S)_PROXY` is ignored rather
+    /// than used to reach past that check. Telemetry is off. Hugging Face embedders load their
+    /// model from the local cache (`HF_HOME`) and never download one. A refused request is an
+    /// error: nothing falls back to a remote service.
+    #[clap(long, env = INDEX_PRIVATE_MODE)]
+    #[serde(default)]
+    pub private_mode: bool,
+
     #[serde(flatten)]
     #[clap(flatten)]
     pub indexer_options: IndexerOpts,
@@ -531,7 +544,7 @@ pub struct Opt {
 impl Opt {
     /// Whether analytics should be enabled or not.
     pub fn analytics(&self) -> bool {
-        !self.no_analytics
+        !self.no_analytics && !self.private_mode
     }
 
     /// Build a new Opt from config file, env vars and cli args.
@@ -625,6 +638,7 @@ impl Opt {
             experimental_no_snapshot_compaction,
             experimental_personalization_api_key,
             experimental_allowed_ip_networks,
+            private_mode,
             s3_snapshot_options,
         } = self;
         export_to_env_if_not_present(INDEX_DB_PATH, db_path);
@@ -644,6 +658,7 @@ impl Opt {
         }
 
         export_to_env_if_not_present(INDEX_NO_ANALYTICS, no_analytics.to_string());
+        export_to_env_if_not_present(INDEX_PRIVATE_MODE, private_mode.to_string());
         export_to_env_if_not_present(
             INDEX_HTTP_PAYLOAD_SIZE_LIMIT,
             http_payload_size_limit.to_string(),

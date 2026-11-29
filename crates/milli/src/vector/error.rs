@@ -398,6 +398,13 @@ impl NewEmbedderError {
         }
     }
 
+    pub(crate) fn not_in_local_cache(model: String, filename: &str) -> NewEmbedderError {
+        Self {
+            kind: NewEmbedderErrorKind::NotInLocalCache { model, filename: filename.to_string() },
+            fault: FaultSource::User,
+        }
+    }
+
     pub(crate) fn ollama_unsupported_url(url: String) -> NewEmbedderError {
         Self { kind: NewEmbedderErrorKind::OllamaUnsupportedUrl(url), fault: FaultSource::User }
     }
@@ -591,6 +598,8 @@ pub enum NewEmbedderErrorKind {
     NewApiFail(ApiError),
     #[error("fetching file from HG_HUB failed:\n  - {0}")]
     ApiGet(ApiError),
+    #[error("`{filename}` of model `{model}` is not in the local Hugging Face cache.\n  - Private mode loads models from the cache (`HF_HOME`) and never downloads them.\n  - Hint: place the model in the cache before configuring the embedder")]
+    NotInLocalCache { model: String, filename: String },
     #[error("could not determine model dimensions:\n  - test embedding failed with {0}")]
     CouldNotDetermineDimension(EmbedError),
     #[error("loading model failed:\n  - {0}")]

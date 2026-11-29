@@ -217,29 +217,38 @@ enum OnFailure {
     KeepDb,
 }
 
+/// The one policy every outbound HTTP client is built with.
+///
+/// `INDEX_EXPERIMENTAL_ALLOWED_IP_NETWORKS` lists the local networks a request may reach.
+/// Without private mode public addresses are always reachable (the list only relaxes the SSRF
+/// guard); in private mode they never are, and `any` is refused because it would mean the
+/// opposite of what was asked for.
+pub fn ip_policy(opt: &Opt) -> anyhow::Result<IpPolicy> {
+    // some unless there was an `any`
+    let exceptions: Option<Vec<cidr::IpCidr>> = opt
+        .experimental_allowed_ip_networks
+        .iter()
+        .map(|cidr_or_any| Option::<cidr::IpCidr>::from(*cidr_or_any))
+        .collect();
+
+    match (opt.private_mode, exceptions) {
+        (true, Some(allowed)) => Ok(IpPolicy::local_only(allowed)),
+        (true, None) => anyhow::bail!(
+            "INDEX_PRIVATE_MODE cannot be combined with `any` in INDEX_EXPERIMENTAL_ALLOWED_IP_NETWORKS: \
+             list the local networks requests may reach instead"
+        ),
+        (false, Some(exceptions)) if exceptions.is_empty() => Ok(IpPolicy::deny_all_local_ips()),
+        (false, Some(exceptions)) => Ok(IpPolicy::deny_local_ips(exceptions)),
+        // DANGER: explicitly requested
+        (false, None) => Ok(IpPolicy::danger_always_allow()),
+    }
+}
+
 pub fn setup_index(
     opt: &Opt,
     handle: tokio::runtime::Handle,
 ) -> anyhow::Result<(Arc<IndexScheduler>, Arc<AuthController>)> {
-    let exceptions = opt.experimental_allowed_ip_networks.as_slice();
-    let ip_policy = match exceptions {
-        [] => IpPolicy::deny_all_local_ips(),
-        exceptions => {
-            let exceptions: Option<Vec<cidr::IpCidr>> = exceptions
-                .iter()
-                .map(|cidr_or_any|
-                    // some unless `any`
-                    Option::<cidr::IpCidr>::from(*cidr_or_any))
-                .collect();
-            // some unless there was an `any`
-            if let Some(exceptions) = exceptions {
-                IpPolicy::deny_local_ips(exceptions)
-            } else {
-                // DANGER: explicitly requested
-                IpPolicy::danger_always_allow()
-            }
-        }
-    };
+    let ip_policy = ip_policy(opt)?;
 
     let index_scheduler_opt = IndexSchedulerOptions {
         version_file_path: opt.db_path.join(VERSION_FILE_NAME),

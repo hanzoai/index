@@ -151,6 +151,13 @@ impl HeedAuthStore {
                         Action::WebhooksCreate,
                     ]);
                 }
+                Action::MemoryAll => {
+                    actions.extend([
+                        Action::MemoryRead,
+                        Action::MemoryWrite,
+                        Action::MemoryOrgWrite,
+                    ]);
+                }
                 Action::DynamicSearchRulesAll => {
                     actions.extend([
                         Action::DynamicSearchRulesGet,

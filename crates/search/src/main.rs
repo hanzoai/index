@@ -246,7 +246,7 @@ pub fn print_launch_resume(opt: &Opt, analytics: Analytics, config_read_from: Op
     }
 
     {
-        if !opt.no_analytics {
+        if opt.analytics() {
             eprintln!(
                 "
 Thank you for using Hanzo Index!

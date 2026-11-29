@@ -383,7 +383,7 @@ impl SpanEvidenceBinder {
 
     /// Binds the best evidence span across `docs` for `claim`.
     pub fn bind(&self, claim: &AtomicClaim, docs: &[EvidenceDocument]) -> ClaimVerdict {
-        let mut best: Option<(EvidenceSpan, f64)> = None;
+        let mut best: Option<(EvidenceSpan, f64, f64)> = None;
 
         for doc in docs {
             if let Some((byte_start, byte_end, assessment)) =
@@ -406,13 +406,13 @@ impl SpanEvidenceBinder {
                 } else {
                     assessment.token_recall * 0.45
                 };
-                if best.as_ref().is_none_or(|(_, prev_key)| rank_key > *prev_key) {
-                    best = Some((span, assessment.token_recall));
+                if best.as_ref().is_none_or(|(_, prev_key, _)| rank_key > *prev_key) {
+                    best = Some((span, rank_key, assessment.token_recall));
                 }
             }
         }
 
-        let Some((span, token_recall)) = best else {
+        let Some((span, _, token_recall)) = best else {
             return ClaimVerdict {
                 claim: claim.clone(),
                 status: ClaimVerdictStatus::Unsupported,
@@ -710,6 +710,31 @@ mod tests {
         assert_eq!(supported_span.doc_id, "doc_hip");
         assert!(supported_span.excerpt.contains("768 Matryoshka dimensions"));
         assert_eq!(report.verdicts[1].status, ClaimVerdictStatus::Contradicted);
+    }
+
+    #[test]
+    fn picks_exact_evidence_in_either_document_order() {
+        let claim_text = "Hanzo Index supports hybrid search";
+        let exact = EvidenceDocument {
+            doc_id: "exact".into(),
+            title: None,
+            text: format!("{claim_text}."),
+        };
+        let reordered = EvidenceDocument {
+            doc_id: "reordered".into(),
+            title: None,
+            text: "Hybrid search supports Hanzo Index.".into(),
+        };
+        let evaluator = FactScoreEvaluator::new(0.95).unwrap();
+
+        for docs in [[reordered.clone(), exact.clone()], [exact.clone(), reordered]] {
+            let report = evaluator.evaluate_with_evidence(claim_text, &docs);
+            let verdict = &report.verdicts[0];
+            assert_eq!(verdict.status, ClaimVerdictStatus::Supported);
+            let span = verdict.bound_span.as_ref().unwrap();
+            assert_eq!(span.doc_id, "exact");
+            assert_eq!(span.excerpt, exact.text[span.byte_start..span.byte_end]);
+        }
     }
 
     #[test]

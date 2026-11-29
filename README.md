@@ -99,9 +99,9 @@ The binaries are versioned following [SemVer conventions](https://semver.org/). 
 
 Differently from the binaries, crates in this repository are not currently available on [crates.io](https://crates.io/) and do not follow [SemVer conventions](https://semver.org).
 
-## 🧪 Hybrid Ranking Tests & Recall Benchmark
+## Hybrid Ranking Tests & Recall Benchmark
 
-To run the standalone full-text, dense-vector, and hybrid Reciprocal Rank Fusion (RRF) ranking tests without compiling unrelated binary crates:
+To run the standalone full-text, dense-vector, and hybrid Reciprocal Rank Fusion (RRF) evaluation suite in `crates/rag-eval`:
 
 ```bash
 cargo test -p rag-eval --locked

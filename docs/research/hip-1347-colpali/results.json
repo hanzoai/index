@@ -1,0 +1,272 @@
+{
+  "schema_version": "hip-1347-colpali-bench/v1",
+  "fixture_schema": "hip-1347-colpali-fixture/v1",
+  "seed": 1347,
+  "is_projected": false,
+  "patch_dim": 128,
+  "num_pages_total": 50,
+  "num_queries": 48,
+  "shortlist_m": 12,
+  "top_k": 5,
+  "total_patches": 3200,
+  "bm25_build_ms": 0.226600,
+  "visual_build_ms": 5.114900,
+  "pack_bytes": 488909,
+  "binary_only_ram_bytes": 57293,
+  "binary_plus_sq8_ram_bytes": 492493,
+  "fp32_ram_bytes": 1644493,
+  "drop_rebuild_parity": {
+    "canonical_crc32": "0xf033ea7f",
+    "pack_payload_crc32_before": "0xdb88546d",
+    "pack_payload_crc32_after": "0xdb88546d",
+    "bit_exact_bytes": true,
+    "trailer_excluded_from_fingerprint": true
+  },
+  "pdf_extraction_stats": [
+    {
+      "modality": "prose",
+      "pages": 12,
+      "mean_pypdf_chars": 254.333333,
+      "mean_pdfplumber_chars": 254.333333,
+      "mean_pdf_bytes": 900.333333
+    },
+    {
+      "modality": "raster_figure",
+      "pages": 12,
+      "mean_pypdf_chars": 0.000000,
+      "mean_pdfplumber_chars": 0.000000,
+      "mean_pdf_bytes": 787098.000000
+    },
+    {
+      "modality": "raster_table",
+      "pages": 12,
+      "mean_pypdf_chars": 63.833333,
+      "mean_pdfplumber_chars": 63.833333,
+      "mean_pdf_bytes": 787315.833333
+    },
+    {
+      "modality": "mixed_layout",
+      "pages": 12,
+      "mean_pypdf_chars": 66.666667,
+      "mean_pdfplumber_chars": 66.666667,
+      "mean_pdf_bytes": 787318.666667
+    }
+  ],
+  "engines": [
+    {
+      "name": "text_bm25_baseline",
+      "recall_at_1": 0.604167,
+      "recall_at_5": 0.625000,
+      "mrr_at_5": 0.614583,
+      "avg_query_ms": 0.005556,
+      "measured_ram_bytes": 49763,
+      "acl_leaks": 0,
+      "per_modality": [
+        {
+          "modality": "prose",
+          "num_queries": 12,
+          "recall_at_1": 1.000000,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 1.000000,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_figure",
+          "num_queries": 12,
+          "recall_at_1": 0.000000,
+          "recall_at_5": 0.000000,
+          "mrr_at_5": 0.000000,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_table",
+          "num_queries": 12,
+          "recall_at_1": 0.416667,
+          "recall_at_5": 0.500000,
+          "mrr_at_5": 0.458333,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "mixed_layout",
+          "num_queries": 12,
+          "recall_at_1": 1.000000,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 1.000000,
+          "acl_leaks": 0
+        }
+      ]
+    },
+    {
+      "name": "visual_fp32_maxsim",
+      "recall_at_1": 0.854167,
+      "recall_at_5": 0.958333,
+      "mrr_at_5": 0.893056,
+      "avg_query_ms": 0.369129,
+      "measured_ram_bytes": 1644493,
+      "acl_leaks": 0,
+      "per_modality": [
+        {
+          "modality": "prose",
+          "num_queries": 12,
+          "recall_at_1": 0.416667,
+          "recall_at_5": 0.833333,
+          "mrr_at_5": 0.572222,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_figure",
+          "num_queries": 12,
+          "recall_at_1": 1.000000,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 1.000000,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_table",
+          "num_queries": 12,
+          "recall_at_1": 1.000000,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 1.000000,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "mixed_layout",
+          "num_queries": 12,
+          "recall_at_1": 1.000000,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 1.000000,
+          "acl_leaks": 0
+        }
+      ]
+    },
+    {
+      "name": "visual_binary_sq8_two_stage",
+      "recall_at_1": 0.812500,
+      "recall_at_5": 0.916667,
+      "mrr_at_5": 0.855903,
+      "avg_query_ms": 0.797302,
+      "measured_ram_bytes": 492493,
+      "acl_leaks": 0,
+      "per_modality": [
+        {
+          "modality": "prose",
+          "num_queries": 12,
+          "recall_at_1": 0.333333,
+          "recall_at_5": 0.750000,
+          "mrr_at_5": 0.506944,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_figure",
+          "num_queries": 12,
+          "recall_at_1": 1.000000,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 1.000000,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_table",
+          "num_queries": 12,
+          "recall_at_1": 0.916667,
+          "recall_at_5": 0.916667,
+          "mrr_at_5": 0.916667,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "mixed_layout",
+          "num_queries": 12,
+          "recall_at_1": 1.000000,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 1.000000,
+          "acl_leaks": 0
+        }
+      ]
+    },
+    {
+      "name": "hybrid_rrf_text_visual",
+      "recall_at_1": 0.604167,
+      "recall_at_5": 0.979167,
+      "mrr_at_5": 0.747222,
+      "avg_query_ms": 0.800719,
+      "measured_ram_bytes": 542256,
+      "acl_leaks": 0,
+      "per_modality": [
+        {
+          "modality": "prose",
+          "num_queries": 12,
+          "recall_at_1": 0.750000,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 0.836111,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_figure",
+          "num_queries": 12,
+          "recall_at_1": 0.166667,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 0.527778,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_table",
+          "num_queries": 12,
+          "recall_at_1": 0.500000,
+          "recall_at_5": 0.916667,
+          "mrr_at_5": 0.625000,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "mixed_layout",
+          "num_queries": 12,
+          "recall_at_1": 1.000000,
+          "recall_at_5": 1.000000,
+          "mrr_at_5": 1.000000,
+          "acl_leaks": 0
+        }
+      ]
+    },
+    {
+      "name": "text_query_to_pixel_negative_control",
+      "recall_at_1": 0.000000,
+      "recall_at_5": 0.125000,
+      "mrr_at_5": 0.032639,
+      "avg_query_ms": 0.179131,
+      "measured_ram_bytes": 1644493,
+      "acl_leaks": 0,
+      "per_modality": [
+        {
+          "modality": "prose",
+          "num_queries": 12,
+          "recall_at_1": 0.000000,
+          "recall_at_5": 0.000000,
+          "mrr_at_5": 0.000000,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_figure",
+          "num_queries": 12,
+          "recall_at_1": 0.000000,
+          "recall_at_5": 0.083333,
+          "mrr_at_5": 0.027778,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "raster_table",
+          "num_queries": 12,
+          "recall_at_1": 0.000000,
+          "recall_at_5": 0.333333,
+          "mrr_at_5": 0.081944,
+          "acl_leaks": 0
+        },
+        {
+          "modality": "mixed_layout",
+          "num_queries": 12,
+          "recall_at_1": 0.000000,
+          "recall_at_5": 0.083333,
+          "mrr_at_5": 0.020833,
+          "acl_leaks": 0
+        }
+      ]
+    }
+  ]
+}

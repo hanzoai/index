@@ -1,0 +1,15 @@
+[package]
+name = "colpali-bench"
+description = "Clean-room ColPali/ColQwen2 D=128 visual document retrieval benchmark, masked MaxSim scorer, and real-PDF extraction comparison (HIP-1347 / hanzoai/index#23)"
+readme = "README.md"
+publish = false
+
+version.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+edition.workspace = true
+license = "Apache-2.0 OR MIT"
+
+[dependencies]
+# Intentionally empty: zero external crate dependencies (pure Rust std).
